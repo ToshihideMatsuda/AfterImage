@@ -16,7 +16,10 @@ class VideoViewController:CompositImageViewController  {
     public var url:URL? = nil
 
     private enum ConversionState { case idle, converting, finished }
-    private var conversionState      = ConversionState.idle
+    private var conversionState      = ConversionState.idle {
+        // 画面が自動ロックされると変換が失敗するため、変換中のみ自動ロックを止める
+        didSet { UIApplication.shared.isIdleTimerDisabled = (conversionState == .converting) }
+    }
     private var waitView: UIView?    = nil
     private var cancel               = false
     private var saveaction           = false
@@ -161,6 +164,7 @@ class VideoViewController:CompositImageViewController  {
 
     // 変換を中止し、保存せずにホームへ戻る
     @objc private func cancelConversion() {
+        conversionState = .finished
         self.cancel = true
         VisionManager.shared.cancel = true
         self.dismiss(animated: true)

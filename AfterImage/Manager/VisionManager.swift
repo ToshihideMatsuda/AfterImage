@@ -18,7 +18,10 @@ public class  VisionManager {
     public var cancel : Bool = false {
         didSet {
             if cancel {
-                VisionManager.shared = VisionManager()
+                let next = VisionManager()
+                // 選択中のAI品質を引き継ぐ
+                if let level = personSegmentationRequest?.qualityLevel { next.setQualityLevel(level) }
+                VisionManager.shared = next
             }
         }
     }

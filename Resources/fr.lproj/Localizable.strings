@@ -9,9 +9,6 @@
 "お知らせ" = "Avis";
 "写真へのアクセスが許可されていません\nアクセスを許可してください" = "Accès aux photos non autorisé\nAutoriser l'accès.";
 "写真/カメラ/マイクへのアクセスが許可されていません\nアクセスを許可してください" = "Accès à la photo/appareil photo/microphone non autorisé\nAutoriser l'accès.";
-"品質優先" = "qualité";
-"バランス" = "équilibre";
-"速度優先" = "vélocité";
 "[成功] フォトライブラリに撮影したビデオを保存しました" = "[Succès] La vidéo prise a été enregistrée dans la photothèque.";
 "[失敗] ビデオの保存に失敗しました" = "[Échec] Impossible d'enregistrer la vidéo.";
 "ビデオを保存しますか？" = "Voulez-vous enregistrer la vidéo ?";
@@ -22,3 +19,9 @@
 "ビデオの変換が完了しました\nこのビデオを保存しますか？"="Conversion vidéo terminée\nVoulez-vous sauvegarder cette vidéo ?";
 "ビデオを変換中です\n完了するまでお待ちください" = "Conversion de la vidéo en cours.\nVeuillez patienter jusqu'à la fin.";
 "ビデオの変換に失敗しました" = "Échec de la conversion de la vidéo.";
+"速い" = "Rapide";
+"処理が最も速く終わります。人物の輪郭は粗くなります。" = "Traitement le plus rapide. Les contours des personnes sont moins précis.";
+"標準" = "Standard";
+"速さときれいさのバランスが取れた、おすすめの設定です。" = "Bon équilibre entre vitesse et qualité. Recommandé.";
+"きれい" = "Optimal";
+"人物の輪郭を最もきれいに切り抜きます。処理に時間がかかります。" = "Contours des personnes les plus nets. Le traitement est plus long.";

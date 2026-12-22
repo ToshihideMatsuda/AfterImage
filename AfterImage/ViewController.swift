@@ -10,7 +10,7 @@ import PhotosUI
 import AVKit
 import Vision
 
-class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavigationControllerDelegate,UIPickerViewDataSource,UIPickerViewDelegate  {
+class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     public static var shared: ViewController? = nil
 
     @IBOutlet weak var intervalTitleLabel: UILabel!
@@ -21,7 +21,8 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
     @IBOutlet weak var clonesText: UILabel!
     @IBOutlet weak var aiQualityLabel: UILabel!
     @IBOutlet weak var resetButton: UIButton!
-    @IBOutlet weak var qualityPicker: UIPickerView!
+    @IBOutlet weak var qualitySegment: UISegmentedControl!
+    @IBOutlet weak var qualityDescriptionLabel: UILabel!
     @IBOutlet weak var settingButton: UIButton!
     @IBOutlet weak var appReviewButton: UIButton!
     @IBOutlet weak var contentContainerView: UIView!
@@ -42,12 +43,15 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
             resetButton,
             intervalTitleLabel, interValSlider, intervalText,
             clonesTitleLabel,   clonesSlider,   clonesText,
-            aiQualityLabel, qualityPicker,
+            aiQualityLabel, qualitySegment, qualityDescriptionLabel,
         ]
         settingCollection.forEach{ $0.isHidden = true }
 
-        self.qualityPicker.selectRow(1, inComponent: 0, animated: false)
-        VisionManager.shared.personSegmentationRequest?.qualityLevel = qualityList[1]
+        for (index, option) in qualityOptions.enumerated() {
+            qualitySegment.setTitle(option.title, forSegmentAt: index)
+        }
+        qualitySegment.selectedSegmentIndex = 1
+        chngQuality(nil)
         appReviewButton.isHidden = true
 
         applyModernStyling()
@@ -78,8 +82,8 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
         clonesSlider.tintColor = accentColor
 
         // AI品質セグメントのスタイル
-        qualityPicker.layer.cornerRadius = 8
-        qualityPicker.clipsToBounds = true
+        qualitySegment.selectedSegmentTintColor = accentColor
+        qualitySegment.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .selected)
     }
 
     private func styleActionButton(_ buttonView: UIView) {
@@ -103,7 +107,22 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         appReviewButton.isHidden = !appReviewShow()
+        fitContentToScreen()
     }
+
+    // 画面が小さい端末（拡大表示など）では、設定が画面外にはみ出さないように全体を縮小する
+    private func fitContentToScreen() {
+        let topMargin: CGFloat = 40 // Storyboardの上余白
+        let available = view.safeAreaLayoutGuide.layoutFrame.size
+        let content = contentContainerView.bounds.size
+        guard available.height > topMargin, content.width > 0, content.height > 0 else { return }
+
+        let scale = min(1, (available.height - topMargin) / content.height, available.width / content.width)
+        // 上端の位置を保ったまま縮小する
+        contentContainerView.transform = CGAffineTransform(translationX: 0, y: -(1 - scale) * content.height / 2)
+            .scaledBy(x: scale, y: scale)
+    }
+
     @IBAction func tapPhotoButton(_ sender: Any?) {
         PHPhotoLibrary.requestAuthorization(for:.readWrite) { status in
 
@@ -228,39 +247,23 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
         }
     }
 
-    private let dataList                                                     = [  NSLocalizedString("品質優先", comment: ""),
-                                                                                  NSLocalizedString("バランス", comment: ""),
-                                                                                  NSLocalizedString("速度優先", comment: "") ]
-    private let qualityList:[VNGeneratePersonSegmentationRequest.QualityLevel] = [ .accurate, .balanced, .fast ]
-    private var selectedQuality:VNGeneratePersonSegmentationRequest.QualityLevel = .balanced
-    func numberOfComponents(in pickerView: UIPickerView) -> Int {
-        return 1
-    }
+    // 左から「速い → きれい」の順（セグメントの並びと一致させる）
+    private let qualityOptions: [(title: String, description: String, level: VNGeneratePersonSegmentationRequest.QualityLevel)] = [
+        (NSLocalizedString("速い", comment: ""),
+         NSLocalizedString("処理が最も速く終わります。人物の輪郭は粗くなります。", comment: ""),
+         .fast),
+        (NSLocalizedString("標準", comment: ""),
+         NSLocalizedString("速さときれいさのバランスが取れた、おすすめの設定です。", comment: ""),
+         .balanced),
+        (NSLocalizedString("きれい", comment: ""),
+         NSLocalizedString("人物の輪郭を最もきれいに切り抜きます。処理に時間がかかります。", comment: ""),
+         .accurate),
+    ]
 
-    func pickerView(_ pickerView: UIPickerView, numberOfRowsInComponent component: Int) -> Int {
-        return dataList.count
-    }
-
-    func pickerView(_ pickerView: UIPickerView, rowHeightForComponent component: Int) -> CGFloat {
-        return qualityPicker.frame.size.height
-    }
-
-    func pickerView(_ pickerView: UIPickerView, viewForRow row: Int, forComponent component: Int, reusing view: UIView?) -> UIView
-    {
-        let label = (view as? UILabel) ?? UILabel(frame: CGRect(x: 0, y: 0, width: qualityPicker.frame.size.width, height: qualityPicker.frame.size.height))
-        label.text = self.dataList[row]
-        label.textColor = .label
-        label.textAlignment = .center
-        label.font = UIFont.systemFont(ofSize: 15, weight: .medium)
-        return label
-    }
-
-    func pickerView(_ pickerView: UIPickerView, titleForRow row: Int, forComponent component: Int) -> String? {
-        return dataList[row]
-    }
-
-    func pickerView(_ pickerView: UIPickerView, didSelectRow row: Int,  inComponent component: Int) {
-        VisionManager.shared.personSegmentationRequest?.qualityLevel = qualityList[row]
+    @IBAction func chngQuality(_ sender: Any?) {
+        let option = qualityOptions[qualitySegment.selectedSegmentIndex]
+        qualityDescriptionLabel.text = option.description
+        VisionManager.shared.setQualityLevel(option.level)
     }
 
     @IBAction func tapAppReview(_ sender: Any) {
