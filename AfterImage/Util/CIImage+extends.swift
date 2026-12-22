@@ -46,9 +46,26 @@ extension CIImage {
                             &pixelBuffer)
 
         // put bytes into pixelBuffer
-        let context = CIContext()
-        context.render(self, to: pixelBuffer!)
-        return pixelBuffer
+        guard let buffer = pixelBuffer else { return nil }
+        ciContext.render(self, to: buffer)
+        return buffer
+    }
+
+    /// 描画結果を透明度付きの画像として確定させる。
+    /// 元のカメラ/動画フレームへの参照が外れ、以降の合成で同じ処理を繰り返さずに済む。
+    func rendered() -> CIImage? {
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        var pixelBuffer: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault,
+                            Int(extent.width),
+                            Int(extent.height),
+                            kCVPixelFormatType_32BGRA,
+                            attrs,
+                            &pixelBuffer)
+        guard let buffer = pixelBuffer else { return nil }
+        ciContext.render(self, to: buffer, bounds: extent, colorSpace: colorSpace)
+        return CIImage(cvPixelBuffer: buffer, options: [.colorSpace: colorSpace])
     }
 
     func resizeInContainer(container:CGSize, resizeQ:CGSize?=nil) -> CIImage? {

@@ -50,6 +50,17 @@ public class  VisionManager {
 
     
     // MARK: Segmentation
+    // 前フレームの情報を使えるように、フレーム間で同じハンドラを使い続ける
+    private let sequenceHandler = VNSequenceRequestHandler()
+
+    // マスクの調整値。maskLow以下は完全な透明、maskHigh以上は完全な不透明にする。
+    // 人物の周りに背景が残る場合は両方を上げ、人物が欠ける場合は両方を下げる。
+    private let maskLow : CGFloat = 0.35
+    private let maskHigh: CGFloat = 0.75
+    // 輪郭補正の強さ（CIEdgePreserveUpsampleFilterの標準値）
+    private let edgeSpatialSigma = 3.0
+    private let edgeLumaSigma    = 0.15
+
     private var clearBackground:CIImage? = nil
     private func getClearBackground(cameraSize:CGSize) -> CIImage? {
         if clearBackground == nil || clearBackground?.extent.size != cameraSize {
@@ -75,9 +86,10 @@ public class  VisionManager {
 #endif
         guard let maskImage = personMaskImage(ciImage:ciImage) else {
 #if DEBUG
-            print("[ShadowCloneDebug][Vision] personImage fallback: mask is nil inputExtent=\(ciImage.extent)")
+            print("[ShadowCloneDebug][Vision] personImage skipped: mask is nil inputExtent=\(ciImage.extent)")
 #endif
-            return ciImage
+            // 切り抜けなかったフレームを返すと、背景ごと残像になるため使わない
+            return nil
         }
 
         if let background = getClearBackground(cameraSize:ciImage.extent.size) {
@@ -105,7 +117,6 @@ public class  VisionManager {
     }
     
     private func personMaskImage(ciImage:CIImage) -> CIImage? {
-        let handler = VNImageRequestHandler(ciImage: ciImage, options: [:])
         do {
             // request
             guard let personSegmentationRequest = personSegmentationRequest else {
@@ -119,7 +130,7 @@ public class  VisionManager {
 #endif
             let request: [VNRequest] = [personSegmentationRequest]
             // perform
-            try handler.perform(request)
+            try sequenceHandler.perform(request, on: ciImage)
             // result
             guard let result = personSegmentationRequest.results?.first as? VNPixelBufferObservation else {
                 print("Image processing failed.Please try with another image.")
@@ -129,15 +140,15 @@ public class  VisionManager {
                 return nil
             }
 
-            let maskCIImage = CIImage(cvPixelBuffer: result.pixelBuffer)
-            let size = CGSize(width: ciImage.extent.width, height: ciImage.extent.height)
+            // マスクは色ではなく数値なので、色変換をかけずに読み込む
+            let maskCIImage = CIImage(cvPixelBuffer: result.pixelBuffer, options: [.colorSpace: NSNull()])
 #if DEBUG
             if debugMaskRequestCount == 1 || debugMaskRequestCount % 30 == 0 {
-                print("[ShadowCloneDebug][Vision] mask success count=\(debugMaskRequestCount) maskExtent=\(maskCIImage.extent) resizedTo=\(size) quality=\(personSegmentationRequest.qualityLevel)")
+                print("[ShadowCloneDebug][Vision] mask success count=\(debugMaskRequestCount) maskExtent=\(maskCIImage.extent) resizedTo=\(ciImage.extent.size) quality=\(personSegmentationRequest.qualityLevel)")
             }
 #endif
-            return maskCIImage.resize(as: size)
-            
+            return refineMask(maskCIImage, guide: ciImage)
+
         } catch let error {
             print("Vision error \(error)")
 #if DEBUG
@@ -148,16 +159,74 @@ public class  VisionManager {
     }
 
 
+    /// マスクを映像の輪郭に合わせて拡大し、薄い切り抜き残りを取り除く
+    private func refineMask(_ mask:CIImage, guide:CIImage) -> CIImage {
+        // 1チャンネルのマスクは赤成分だけに入ることがあるため、RGBすべてに揃える
+        let red = CIVector(x: 1, y: 0, z: 0, w: 0)
+        let grayMask = mask.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": red,
+            "inputGVector": red,
+            "inputBVector": red,
+        ])
+
+        // 映像の輪郭に沿って拡大する
+        let upsampled = CIFilter(name: "CIEdgePreserveUpsampleFilter", parameters: [
+            kCIInputImageKey    : guide,
+            "inputSmallImage"   : grayMask,
+            "inputSpatialSigma" : edgeSpatialSigma,
+            "inputLumaSigma"    : edgeLumaSigma,
+        ])?.outputImage
+        let scaledMask: CIImage
+        if let upsampled = upsampled, upsampled.extent == guide.extent {
+            scaledMask = upsampled
+        } else {
+            scaledMask = grayMask.resize(as: guide.extent.size)
+#if DEBUG
+            print("[ShadowCloneDebug][Vision] edge upsample skipped extent=\(String(describing: upsampled?.extent)) expected=\(guide.extent)")
+#endif
+        }
+
+        // maskLow〜maskHighを0〜1に引き伸ばす。残像を重ねたときに薄い残りが濃くなるのを防ぐ
+        let scale = 1 / (maskHigh - maskLow)
+        let bias  = -maskLow * scale
+        return scaledMask
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector"   : CIVector(x: scale, y: 0, z: 0, w: 0),
+                "inputGVector"   : CIVector(x: 0, y: scale, z: 0, w: 0),
+                "inputBVector"   : CIVector(x: 0, y: 0, z: scale, w: 0),
+                "inputAVector"   : CIVector(x: 0, y: 0, z: 0, w: 0),
+                "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 1),
+            ])
+            .applyingFilter("CIColorClamp")
+            .cropped(to: guide.extent)
+    }
+
+    /// 動画に記録された回転・反転から、正しい向きで表示するための向きを求める
+    private func frameOrientation(_ transform:CGAffineTransform) -> CGImagePropertyOrientation {
+        let matrix = [transform.a, transform.b, transform.c, transform.d].map { Int($0.rounded()) }
+        switch matrix {
+        case [ 0,  1, -1,  0]: return .right
+        case [-1,  0,  0, -1]: return .down
+        case [ 0, -1,  1,  0]: return .left
+        case [-1,  0,  0,  1]: return .upMirrored
+        case [ 1,  0,  0, -1]: return .downMirrored
+        case [ 0,  1,  1,  0]: return .leftMirrored
+        case [ 0, -1, -1,  0]: return .rightMirrored
+        default:               return .up
+        }
+    }
+
+
     // MARK: Rectangle
     public func swapBackgroundOfPersonVideo(videoURL:URL, backgroundUIImage: UIImage, codec: AVVideoCodecType, _ completion: ((_ err: NSError?, _ filteredVideoURL: URL?) -> Void)?) {
 
         guard let _ = CIImage(image: backgroundUIImage) else { print("background image is nil") ; return}
 
-        applyProcessingOnVideo(videoURL: videoURL, codec: codec, { pixelBuffer, _, isFrameRotated in
+        applyProcessingOnVideo(videoURL: videoURL, codec: codec, { pixelBuffer, _, orientation in
             
             var ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-            if isFrameRotated {
-                ciImage = ciImage.oriented(CGImagePropertyOrientation.right)
+            if orientation != .up {
+                ciImage = ciImage.oriented(orientation)
             }
             
             let personCIImage = ciImage
@@ -207,9 +276,8 @@ public class  VisionManager {
         })
     }
 
-    public func applyProcessingOnVideo(videoURL:URL, codec: AVVideoCodecType = .hevc, _ processingFunction: @escaping ((CVImageBuffer, CMTime, Bool) -> CIImage?), _ completion: ((_ err: NSError?, _ processedVideoURL: URL?) -> Void)?) {
+    public func applyProcessingOnVideo(videoURL:URL, codec: AVVideoCodecType = .hevc, _ processingFunction: @escaping ((CVImageBuffer, CMTime, CGImagePropertyOrientation) -> CIImage?), _ completion: ((_ err: NSError?, _ processedVideoURL: URL?) -> Void)?) {
         var frame:Int = 0
-        var isFrameRotated = false
         let asset = AVURLAsset(url: videoURL)
         let err: NSError = NSError.init(domain: " VisionManager", code: 999, userInfo: [NSLocalizedDescriptionKey: "Video Processing Failed"])
         let writingDestinationUrl: URL  = URL(fileURLWithPath: (NSTemporaryDirectory() + UUID().uuidString + ".mp4"))
@@ -277,48 +345,28 @@ public class  VisionManager {
         }
 
         // prepare video input
-        let transform = asset.tracks(withMediaType: AVMediaType.video)[0].preferredTransform
-        let radians = atan2(transform.b, transform.a)
-        let degrees = (radians * 180.0) / .pi
+        let videoTrack  = asset.tracks(withMediaType: AVMediaType.video)[0]
+        let orientation = frameOrientation(videoTrack.preferredTransform)
+        // 90度回転を含む向きでは縦横が入れ替わる
+        let isSwapped   = [.left, .right, .leftMirrored, .rightMirrored].contains(orientation)
+        let naturalSize = videoTrack.naturalSize
 
-        var writerVideoInput: AVAssetWriterInput
-        switch degrees {
-        case 90:
-            let rotateTransform = CGAffineTransform(rotationAngle: 0)
-            writerVideoInput = AVAssetWriterInput.init(
-                mediaType: AVMediaType.video,
-                outputSettings:
-                    [
-                    AVVideoCodecKey:                 codec,
-                    AVVideoWidthKey:                 asset.tracks(withMediaType: AVMediaType.video)[0].naturalSize.height,
-                    AVVideoHeightKey:                asset.tracks(withMediaType: AVMediaType.video)[0].naturalSize.width,
-                    AVVideoCompressionPropertiesKey: [
-                        AVVideoAverageBitRateKey: asset.tracks(withMediaType: AVMediaType.video)[0].estimatedDataRate,
-                        AVVideoProfileLevelKey : codec == .hevc ? "HEVC_Main_AutoLevel" : "H264_Main_AutoLevel"
-                    ],
-                ]
-            )
-            writerVideoInput.expectsMediaDataInRealTime = false
-            isFrameRotated = true
-            writerVideoInput.transform = rotateTransform
-        default:
-            writerVideoInput = AVAssetWriterInput.init(
-                mediaType: AVMediaType.video,
-                outputSettings:
+        let writerVideoInput = AVAssetWriterInput.init(
+            mediaType: AVMediaType.video,
+            outputSettings:
                 [
-                    AVVideoCodecKey:                 codec,
-                    AVVideoWidthKey:                 asset.tracks(withMediaType: AVMediaType.video)[0].naturalSize.width,
-                    AVVideoHeightKey:                asset.tracks(withMediaType: AVMediaType.video)[0].naturalSize.height,
-                    AVVideoCompressionPropertiesKey: [
-                        AVVideoAverageBitRateKey: asset.tracks(withMediaType: AVMediaType.video)[0].estimatedDataRate,
-                        AVVideoProfileLevelKey : codec == .hevc ? "HEVC_Main_AutoLevel" : "H264_Main_AutoLevel"
-                    ],
-                ]
-            )
-            writerVideoInput.expectsMediaDataInRealTime = false
-            isFrameRotated = false
-            writerVideoInput.transform = asset.tracks(withMediaType: AVMediaType.video)[0].preferredTransform
-        }
+                AVVideoCodecKey:                 codec,
+                AVVideoWidthKey:                 isSwapped ? naturalSize.height : naturalSize.width,
+                AVVideoHeightKey:                isSwapped ? naturalSize.width  : naturalSize.height,
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: videoTrack.estimatedDataRate,
+                    AVVideoProfileLevelKey : codec == .hevc ? "HEVC_Main_AutoLevel" : "H264_Main_AutoLevel"
+                ],
+            ]
+        )
+        writerVideoInput.expectsMediaDataInRealTime = false
+        // フレーム自体を正しい向きに直して書き込むため、回転情報は付けない
+        writerVideoInput.transform = orientation == .up ? videoTrack.preferredTransform : .identity
         let pixelBufferAdaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: writerVideoInput, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: Int(AVCaptureManager.pixcelFormat)])
         writer.add(writerVideoInput)
 
@@ -379,7 +427,7 @@ public class  VisionManager {
                         
                         frame += 1
 
-                        guard let outCIImage = processingFunction(pixelBuffer, currentTime, isFrameRotated) else { print("Video Processing Failed") ; return }
+                        guard let outCIImage = processingFunction(pixelBuffer, currentTime, orientation) else { print("Video Processing Failed") ; return }
                         let presentationTime = CMSampleBufferGetOutputPresentationTimeStamp(buffer)
                         guard let convImageBuffer = outCIImage.pixelBuffer(cgSize: outCIImage.extent.size, pixcelFormat: pixelFormat) else { return }
 

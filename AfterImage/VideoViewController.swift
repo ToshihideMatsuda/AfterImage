@@ -46,9 +46,9 @@ class VideoViewController:CompositImageViewController  {
         VisionManager.shared.initClearBackground(cameraSize: videoSize )
 
         VisionManager.shared.applyProcessingOnVideo(videoURL: url,
-                                                    { imageBuffer, currentTime, isFrameRotated in
+                                                    { imageBuffer, currentTime, orientation in
             if self.cancel { return nil }
-            let compositImage = self.createCompositImage(imageBuffer: imageBuffer, currentTime:currentTime, isFrameRotated: isFrameRotated)
+            let compositImage = self.createCompositImage(imageBuffer: imageBuffer, currentTime:currentTime, orientation: orientation)
 
             DispatchQueue.main.async {
                 self.mainVideoView?.mainlayer?.contents = ciContext.createCGImage(compositImage,

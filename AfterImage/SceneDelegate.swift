@@ -8,7 +8,8 @@
 import UIKit
 import StoreKit
 
-public let ciContext = CIContext()
+// 映像処理ではフレームごとに内容が変わるため、中間結果はキャッシュしない
+public let ciContext = CIContext(options: [.cacheIntermediates: false])
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 

@@ -44,11 +44,11 @@ class CompositImageViewController: UIViewController{
     
 
     
-    func createCompositImage(imageBuffer:CVImageBuffer, currentTime:CMTime, isFrameRotated:Bool = false) -> CIImage {
+    func createCompositImage(imageBuffer:CVImageBuffer, currentTime:CMTime, orientation:CGImagePropertyOrientation = .up) -> CIImage {
         
         var videoImage = CIImage(cvPixelBuffer: imageBuffer)
-        if isFrameRotated {
-            videoImage = videoImage.oriented(CGImagePropertyOrientation.right)
+        if orientation != .up {
+            videoImage = videoImage.oriented(orientation)
         }
         
         let frameTime   = CMTimeSubtract(currentTime, self.prevTime)
@@ -107,7 +107,8 @@ class CompositImageViewController: UIViewController{
             // 次回のためにQueueを更新
             self.prevTime = currentTime
             if let currentPersonImage = currentPersonImage {
-                imageQueue += [currentPersonImage]
+                // カメラのバッファを保持し続けるとコマ落ちするため、描画済みの画像にして保持する
+                imageQueue += [currentPersonImage.rendered() ?? currentPersonImage]
                 while( imageQueue.count > queueSize ) { imageQueue.removeFirst() }
 #if DEBUG
                 print("[ShadowCloneDebug][Composite] enqueue frameDelta=\(frameTime.seconds) queue=\(imageQueue.count)/\(queueSize) personExtent=\(currentPersonImage.extent)")
