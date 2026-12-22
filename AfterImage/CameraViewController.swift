@@ -106,6 +106,7 @@ class CameraViewController:CompositImageViewController, VideoListener, AudioList
                 let alert = UIAlertController(title: NSLocalizedString("お知らせ", comment: ""), message: message, preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: "OK", style: .default){ _ in
                     self.dismiss(animated: true)
+                    if isCompleted { requestAppStoreReview() }
                 })
                 DispatchQueue.main.async {
                     vc.present(alert, animated: true)

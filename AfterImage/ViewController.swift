@@ -93,18 +93,15 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        requestAppStoreReview()
         appReviewButton.isHidden = !appReviewShow()
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        requestAppStoreReview()
         appReviewButton.isHidden = !appReviewShow()
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        requestAppStoreReview()
         appReviewButton.isHidden = !appReviewShow()
     }
     @IBAction func tapPhotoButton(_ sender: Any?) {

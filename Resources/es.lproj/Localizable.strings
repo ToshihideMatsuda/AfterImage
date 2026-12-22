@@ -20,3 +20,5 @@
 "表示のみ" = "Sólo pantalla";
 "キャンセル" = "cancelar";
 "ビデオの変換が完了しました\nこのビデオを保存しますか？"="La conversión del vídeo se ha completado\n¿Desea guardar este vídeo?";
+"ビデオを変換中です\n完了するまでお待ちください" = "Convirtiendo el vídeo.\nEspera hasta que finalice.";
+"ビデオの変換に失敗しました" = "No se ha podido convertir el vídeo.";

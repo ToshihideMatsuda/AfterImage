@@ -20,3 +20,5 @@
 "表示のみ" = "Display only";
 "キャンセル" = "Cancel";
 "ビデオの変換が完了しました\nこのビデオを保存しますか？"="Video conversion is complete.\nDo you want to save this video?";
+"ビデオを変換中です\n完了するまでお待ちください" = "Converting video.\nPlease wait until it is complete.";
+"ビデオの変換に失敗しました" = "Video conversion failed.";

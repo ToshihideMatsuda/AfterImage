@@ -230,7 +230,11 @@ public class  VisionManager {
         let writtingFinished: (() -> Void) = {
             if audioFinished == true && videoFinished == true {
                 writer.finishWriting {
-                    onetimeCompletion?(nil, writingDestinationUrl)
+                    if writer.status == .completed {
+                        onetimeCompletion?(nil, writingDestinationUrl)
+                    } else {
+                        onetimeCompletion?((writer.error as NSError?) ?? err, nil)
+                    }
                     onetimeCompletion = nil
                     completed = true
                 }
