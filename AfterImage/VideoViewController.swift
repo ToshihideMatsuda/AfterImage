@@ -27,8 +27,9 @@ class VideoViewController:CompositImageViewController  {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // 変換中にスワイプで閉じると結果が失われるため、戻るボタンからのみ閉じられるようにする
+        // 変換中にスワイプで閉じると結果が失われるため、キャンセルボタンからのみ中止できるようにする
         isModalInPresentation = true
+        showWaitView()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -101,16 +102,6 @@ class VideoViewController:CompositImageViewController  {
                 }
             }
         })
-    }
-
-    @IBAction func close(_ sender: Any) {
-        switch conversionState {
-        case .converting:
-            // 変換が完了するまで待つ（完了すると保存確認が表示される）
-            showWaitView()
-        case .idle, .finished:
-            self.dismiss(animated: true)
-        }
     }
 
     // MARK: 変換待ち

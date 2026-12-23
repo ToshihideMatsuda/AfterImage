@@ -126,16 +126,19 @@ class CameraViewController:CompositImageViewController, VideoListener, AudioList
     }
 
     @IBAction func onRec(_ sender: Any?) {
-        isRec.toggle()
-
-        self.onRecButtonView(true)
-
-        if isRec {
+        let starting = !isRec
+        if starting {
             imageQueue = []
             // Rec start
             let url  = URL(fileURLWithPath: (NSTemporaryDirectory() + UUID().uuidString + ".mp4"))
             startRecordingToOutputFileURL(url)
             self.url = url
+        }
+        isRec = starting
+
+        self.onRecButtonView(true)
+
+        if isRec {
             self.count = 0
             self.timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true, block: { _ in
                 self.count += 1
@@ -245,49 +248,45 @@ class CameraViewController:CompositImageViewController, VideoListener, AudioList
     }
 
     public func audioCapture(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        if isRec {
-            if frameNumber <= firstFrameNo {
-                return
-            }
-        }
+        guard isRec, frameNumber > firstFrameNo else { return }
         cameraSaveQueue.async { self.saveAudioBuffer(sampleBuffer) }
     }
 
+    // assetWriterの操作は、すべてcameraSaveQueue上で行う
     public func saveVideoBuffer (_ size:CGSize, videoImage:CIImage, frameTime:CMTime) {
-        guard let input = assetWriter?.inputs.filter ({ $0.mediaType == .video }).first else { return }
+        guard let writer = assetWriter, writer.status == .writing,
+              let input = videoAssetInput,
+              // 書き込みが追いつかないコマは捨てる（後回しにすると順序が入れ替わる）
+              input.isReadyForMoreMediaData,
+              let videoPixcelBuffer = videoPixcelBuffer,
+              let pixcelBuffer = videoImage.pixelBuffer(cgSize: size) else { return }
 
-        if input.isReadyForMoreMediaData, assetWriter?.status == .writing {
-            if let pixcelBuffer = videoImage.pixelBuffer(cgSize: size),
-               let videoPixcelBuffer = videoPixcelBuffer {
-                let ok = videoPixcelBuffer.append(pixcelBuffer, withPresentationTime: frameTime)
-                if(!ok) {
-                    DispatchQueue.main.sync{ print("video: ng") }
-                }
-                endTime = frameTime
-            }
+        if videoPixcelBuffer.append(pixcelBuffer, withPresentationTime: frameTime) {
+            endTime = frameTime
         } else {
-            cameraSaveQueue.async { self.saveVideoBuffer(size, videoImage:videoImage, frameTime:frameTime) }
+            print("video: ng")
         }
     }
 
     public func saveAudioBuffer (_ sampleBuffer:CMSampleBuffer) {
-        guard let input = assetWriter?.inputs.filter ({ $0.mediaType == .audio }).first else { return }
-        if input.isReadyForMoreMediaData, assetWriter?.status == .writing {
-            do {
-                let copyBuffer = try sampleBuffer.offsettingTiming(by: self.startTime)
-                let ok = input.append(copyBuffer)
-                if(!ok) {
-                    DispatchQueue.main.sync { print("audio: ng") }
-                }
-            } catch {
-                DispatchQueue.main.sync { print("audio:err") }
+        guard let writer = assetWriter, writer.status == .writing,
+              let input = audioAssetInput,
+              input.isReadyForMoreMediaData else { return }
+        do {
+            let copyBuffer = try sampleBuffer.offsettingTiming(by: self.startTime)
+            if !input.append(copyBuffer) {
+                print("audio: ng")
             }
-        } else {
-            cameraSaveQueue.async { self.saveAudioBuffer(sampleBuffer) }
+        } catch {
+            print("audio:err")
         }
     }
 
     public func startRecordingToOutputFileURL(_ url:URL){
+        cameraSaveQueue.sync { self.setUpAssetWriter(url) }
+    }
+
+    private func setUpAssetWriter(_ url:URL){
         let videoSettings       = AVCaptureManager.shared.recommendedVideoSettingsForAssetWriter(writingTo: AVFileType.mp4)
         let videoAssetInput     = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
 
@@ -303,36 +302,38 @@ class CameraViewController:CompositImageViewController, VideoListener, AudioList
         audioAssetInput.expectsMediaDataInRealTime = true
         audioAssetInput.preferredVolume = 1.0
         frameNumber = 0
+        startTime = CMTime.zero
+        endTime = CMTime.zero
 
         do {
             let assetWriter = try AVAssetWriter(outputURL: url, fileType: .mp4)
-            self.assetWriter = assetWriter
 
             if assetWriter.canAdd(audioAssetInput) { assetWriter.add(audioAssetInput) }
             if assetWriter.canAdd(videoAssetInput) { assetWriter.add(videoAssetInput) }
-                assetWriter.startWriting()
-                assetWriter.startSession(atSourceTime: CMTime.zero)
+            assetWriter.startWriting()
+            assetWriter.startSession(atSourceTime: CMTime.zero)
+            // 準備がすべて終わってから、書き込みの対象にする
+            self.assetWriter = assetWriter
         } catch {
             print("error: ", error)
         }
     }
 
     @objc func stopRecording() {
-        guard let videoAssetInput = videoAssetInput, let audioAssetInput = audioAssetInput, let assetWriter = assetWriter else { return }
+        cameraSaveQueue.sync {
+            guard let writer = self.assetWriter else { return }
+            // 以降に届くデータは書き込まない
+            self.assetWriter = nil
 
-        if self.frameNumber > 0 {
-            videoAssetInput.markAsFinished()
-            audioAssetInput.markAsFinished()
-        }
-        assetWriter.endSession(atSourceTime: endTime)
-
-        assetWriter.finishWriting {
+            if writer.status == .writing {
+                self.videoAssetInput?.markAsFinished()
+                self.audioAssetInput?.markAsFinished()
+                writer.endSession(atSourceTime: self.endTime)
+                writer.finishWriting { }
+            }
             self.videoAssetInput = nil
             self.audioAssetInput = nil
-            self.assetWriter = nil
-            self.frameNumber = 0
-            self.startTime = CMTime.zero
-            self.endTime = CMTime.zero
+            self.videoPixcelBuffer = nil
         }
     }
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
@@ -340,6 +341,7 @@ class CameraViewController:CompositImageViewController, VideoListener, AudioList
         self.mainVideoView?.mainlayer?.contents = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
             if self.isRec {
+                self.isRec = false
                 self.stopRecording()
             }
             self.dismiss(animated: true) {

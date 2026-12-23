@@ -79,6 +79,8 @@ public class AVCaptureManager : NSObject, AVCaptureVideoDataOutputSampleBufferDe
         audioCaptureSettingInTransaction(captureSession)
 
         captureSession.commitConfiguration()
+        // 画質の確定でfpsの指定が初期値に戻るため、確定した後に指定する
+        applyFrameRate(frameRateInput)
         sessionQueue.async { [weak self, weak captureSession] in
             guard let self = self,
                   let captureSession = captureSession,
@@ -133,22 +135,6 @@ public class AVCaptureManager : NSObject, AVCaptureVideoDataOutputSampleBufferDe
 
         // preset
         captureSession.sessionPreset = preset
-        var frameRate = frameRateInput
-        if frameRateInput == 0 {
-            frameRate = Int32(max(1.00000001/CMTimeGetSeconds(device.activeVideoMinFrameDuration),
-                                  1.00000001/CMTimeGetSeconds(device.activeVideoMaxFrameDuration)))
-        }
-
-        do {
-            try device.lockForConfiguration()
-            let supported = device.activeFormat.videoSupportedFrameRateRanges
-            if !supported.isEmpty {
-                device.activeVideoMinFrameDuration = max(CMTimeMake(value:1, timescale: frameRate), supported[0].minFrameDuration)
-                device.activeVideoMaxFrameDuration = supported[0].maxFrameDuration
-            }
-            device.unlockForConfiguration()
-        } catch { /* nop */ }
-
         if captureSession.canAddOutput(self.videoOutput) {
             captureSession.addOutput(self.videoOutput)
             settingVirtualVideoLayer()
@@ -161,6 +147,24 @@ public class AVCaptureManager : NSObject, AVCaptureVideoDataOutputSampleBufferDe
             print("[ShadowCloneDebug][Capture] video output add failed canAddOutput=false")
 #endif
         }
+    }
+
+    // 指定されたfpsを上限にする。カメラが対応していない場合は、対応している上限になる
+    fileprivate func applyFrameRate(_ frameRate:Int32) {
+        guard frameRate > 0, let device = self.device,
+              let range = device.activeFormat.videoSupportedFrameRateRanges.max(by: { $0.maxFrameRate < $1.maxFrameRate })
+        else { return }
+
+        do {
+            try device.lockForConfiguration()
+            // 暗い場所では露出のためにfpsを下げられるよう、下限はカメラの対応値のままにする
+            device.activeVideoMaxFrameDuration = range.maxFrameDuration
+            device.activeVideoMinFrameDuration = CMTimeMaximum(CMTimeMake(value:1, timescale: frameRate), range.minFrameDuration)
+            device.unlockForConfiguration()
+        } catch { return }
+#if DEBUG
+        print("[ShadowCloneDebug][Capture] frameRate requested=\(frameRate) minDuration=\(device.activeVideoMinFrameDuration.seconds) formatMax=\(range.maxFrameRate)")
+#endif
     }
 
     fileprivate func audioCaptureSettingInTransaction(_ captureSession:AVCaptureSession) {
