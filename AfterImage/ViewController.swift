@@ -34,6 +34,10 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
 
     var settingCollection: [UIView] = []
 
+    // 選択画面は開くまでに時間がかかるため、先に作っておく
+    private var preparedPicker: UIImagePickerController? = nil
+    private var waitView: UIView? = nil
+
     override func viewDidLoad() {
         super.viewDidLoad()
         ViewController.shared = self
@@ -98,6 +102,7 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         appReviewButton.isHidden = !appReviewShow()
+        preparePicker()
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -124,6 +129,7 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
     }
 
     @IBAction func tapPhotoButton(_ sender: Any?) {
+        showWaitView()
         PHPhotoLibrary.requestAuthorization(for:.readWrite) { status in
 
             switch status {
@@ -132,6 +138,7 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
             case .restricted:   break
             case .denied, .notDetermined:
                 DispatchQueue.main.async {
+                    self.hideWaitView()
                     let alert = UIAlertController(title: NSLocalizedString("お知らせ", comment: ""),
                                                   message: NSLocalizedString("写真へのアクセスが許可されていません\nアクセスを許可してください", comment: ""),
                                                   preferredStyle: .alert)
@@ -144,7 +151,9 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
                 }
 
                 return
-            @unknown default:   return
+            @unknown default:
+                DispatchQueue.main.async { self.hideWaitView() }
+                return
             }
 
             self.showUI()
@@ -181,19 +190,63 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
         cameraVc.superVc = self
         self.present(cameraVc, animated: true)
     }
-    private func showUI() {
-        DispatchQueue.main.async {
-            let photoLibraryPicker = UIImagePickerController()
-            photoLibraryPicker.mediaTypes = [UTType.movie.identifier]
-            photoLibraryPicker.sourceType = .photoLibrary
-            photoLibraryPicker.delegate = self
+    private func makePicker() -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.mediaTypes = [UTType.movie.identifier]
+        picker.sourceType = .photoLibrary
+        picker.delegate = self
+        return picker
+    }
 
-            self.present(photoLibraryPicker, animated: true)
+    private func preparePicker() {
+        DispatchQueue.main.async {
+            guard self.preparedPicker == nil else { return }
+            let picker = self.makePicker()
+            picker.loadViewIfNeeded()
+            self.preparedPicker = picker
         }
     }
 
+    private func showUI() {
+        // ウェイト表示が画面に描画されてから、選択画面を開く
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            let picker = self.preparedPicker ?? self.makePicker()
+            self.preparedPicker = nil
+            self.present(picker, animated: true) {
+                self.hideWaitView()
+            }
+        }
+    }
+
+    // MARK: ウェイト表示
+    private func showWaitView() {
+        guard waitView == nil else { return }
+
+        // 画面全体を覆うことで、待っている間の二度押しも防ぐ
+        let overlay = UIView(frame: view.bounds)
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+
+        let indicator = UIActivityIndicatorView(style: .large)
+        indicator.color = .white
+        indicator.center = CGPoint(x: overlay.bounds.midX, y: overlay.bounds.midY)
+        indicator.autoresizingMask = [.flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin, .flexibleRightMargin]
+        indicator.startAnimating()
+        overlay.addSubview(indicator)
+
+        view.addSubview(overlay)
+        waitView = overlay
+    }
+
+    private func hideWaitView() {
+        waitView?.removeFromSuperview()
+        waitView = nil
+    }
+
     func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-        self.dismiss(animated: true, completion: nil)
+        self.dismiss(animated: true) {
+            self.preparePicker()
+        }
     }
 
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey : Any]) {
@@ -206,7 +259,9 @@ class ViewController: UIViewController, UIImagePickerControllerDelegate, UINavig
         videoVc.queueSize = Int(self.clonesSlider.value)
 
         picker.dismiss(animated: true) {
-            self.present(videoVc, animated: true)
+            self.present(videoVc, animated: true) {
+                self.preparePicker() // 次の選択に備える
+            }
         }
 
      }
